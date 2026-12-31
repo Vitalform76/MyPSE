@@ -1879,7 +1879,49 @@ async function loadContentFromServer() {
   }
 }
 
+/* Mot de passe oublié (31/12/2026) : lien reçu par e-mail sous la forme #reset=<jeton>. */
+function takeResetToken() {
+  const m = /^#reset=([0-9a-f]{64})$/.exec(location.hash || "");
+  if (!m) return null;
+  history.replaceState(null, "", location.pathname + location.search);
+  return m[1];
+}
+function showResetScreen(token) {
+  state.view = "auth";
+  state.authForm = { mode: "reset", resetToken: token, error: null, info: null, busy: false, draft: { email: "", password: "", passwordConfirm: "" } };
+  render();
+}
+window.addEventListener("hashchange", () => { const t = takeResetToken(); if (t) showResetScreen(t); });
+
+async function submitForgot(email) {
+  const f = state.authForm;
+  f.busy = true; f.error = null; f.info = null; render();
+  const r = await rpc("app_request_password_reset", { p_email: email });
+  f.busy = false;
+  if (r && r.ok) f.info = "Si un compte existe avec cette adresse, un e-mail vient d'être envoyé. Le lien est valable 60 minutes. Pensez à vérifier les indésirables.";
+  else f.error = "Demande impossible pour le moment. Réessayez plus tard.";
+  render();
+}
+async function submitReset(password, confirm) {
+  const f = state.authForm;
+  if (password !== confirm) { f.error = "Les deux mots de passe ne correspondent pas."; render(); return; }
+  if (password.length < 8) { f.error = "Le mot de passe doit contenir au moins 8 caractères."; render(); return; }
+  f.busy = true; f.error = null; render();
+  const r = await rpc("app_reset_password", { p_reset: f.resetToken, p_new_password: password });
+  f.busy = false;
+  if (r && r.ok) {
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+    setAuthMode("login");
+    state.authForm.info = "Mot de passe modifié. Vous pouvez vous connecter.";
+  } else {
+    f.error = r && r.error === "invalid_link" ? "Ce lien n'est plus valable. Refaites une demande." : "Modification impossible pour le moment.";
+  }
+  render();
+}
+
 async function initAuth() {
+  const resetToken = takeResetToken();
+  if (resetToken) { resetCustomization(); showResetScreen(resetToken); return; }
   loadContentCacheIfAny();
   const saved = localStorage.getItem(SESSION_STORAGE_KEY);
   if (!saved) { resetCustomization(); state.view = "auth"; render(); return; }
@@ -3390,7 +3432,7 @@ function openLegal() {
       <li><strong>Vous</strong> : toutes vos données.</li>
       <li><strong>Les formateurs et administrateurs de votre organisation</strong> : votre profil, votre progression et vos présences. Ils n'ont pas accès aux autres organisations, et inversement.</li>
       <li><strong>Une conversation de la messagerie</strong> n'est visible que par les deux personnes concernées.</li>
-      <li><strong>Prestataires techniques</strong> : Supabase (base de données et fichiers, hébergés dans l'Union européenne, région de Francfort) et GitHub Pages (affichage du site). Lorsque l'envoi d'e-mails est activé, un prestataire d'envoi (Resend) reçoit l'adresse e-mail du destinataire et le contenu de l'e-mail (pour un nouveau message : le prénom, sans le texte du message ; ces e-mails se désactivent depuis « Mon profil ») ; un transfert hors de l'Union européenne peut alors avoir lieu, encadré par les garanties prévues par le RGPD.</li>
+      <li><strong>Prestataires techniques</strong> : Supabase (base de données et fichiers, hébergés dans l'Union européenne, région de Francfort) et GitHub Pages (affichage du site). Lorsque l'envoi d'e-mails est activé, un prestataire d'envoi (Resend) reçoit l'adresse e-mail du destinataire et le contenu de l'e-mail (pour un nouveau message : le prénom, sans le texte du message ; ces e-mails se désactivent depuis « Mon profil » ; pour un mot de passe oublié : le prénom et un lien temporaire de réinitialisation) ; un transfert hors de l'Union européenne peut alors avoir lieu, encadré par les garanties prévues par le RGPD.</li>
     </ul>
 
     <h3>5. Combien de temps ?</h3>
@@ -3465,8 +3507,8 @@ function renderAuthFormCard() {
   const f = state.authForm;
 
   container.appendChild(el(`<div style="margin-bottom:20px;">
-    <div class="page-title" style="margin-bottom:2px;">${f.mode === "login" ? "Se connecter" : "Créer un compte"}</div>
-    <div class="page-sub" style="margin-bottom:0;">${f.mode === "login" ? "Accédez à votre espace de révision." : "Rejoignez l'espace de révision de votre association."}</div>
+    <div class="page-title" style="margin-bottom:2px;">${{ login: "Se connecter", signup: "Créer un compte", forgot: "Mot de passe oublié", reset: "Nouveau mot de passe" }[f.mode]}</div>
+    <div class="page-sub" style="margin-bottom:0;">${{ login: "Accédez à votre espace de révision.", signup: "Rejoignez l'espace de révision de votre association.", forgot: "Recevez un lien sur l'adresse e-mail de votre compte.", reset: "Choisissez votre nouveau mot de passe." }[f.mode]}</div>
   </div>`));
 
   const tabs = el(`<nav style="display:flex;gap:6px;background:var(--surface-1);border:1px solid var(--border);border-radius:10px;padding:4px;margin-bottom:20px;">
@@ -3483,10 +3525,13 @@ function renderAuthFormCard() {
   tabSignup.style.color = f.mode === "signup" ? "#fff" : "var(--text-secondary)";
   tabLogin.onclick = () => setAuthMode("login");
   tabSignup.onclick = () => setAuthMode("signup");
-  container.appendChild(tabs);
+  if (f.mode === "login" || f.mode === "signup") container.appendChild(tabs);
 
   if (f.error) {
     container.appendChild(el(`<div class="feedback ko" style="margin-bottom:14px;">${f.error}</div>`));
+  }
+  if (f.info) {
+    container.appendChild(el(`<p class="help" style="color:var(--good);margin-bottom:14px;">✓ ${f.info}</p>`));
   }
 
   const fields = el(`<div></div>`);
@@ -3511,6 +3556,37 @@ function renderAuthFormCard() {
       if (!email || !password) { state.authForm.error = "Merci de renseigner votre email et votre mot de passe."; render(); return; }
       submitLogin(email, password);
     };
+    const forgot = el(`<p style="font-size:13px;color:var(--blue);cursor:pointer;font-weight:600;text-align:center;margin-top:12px;">Mot de passe oublié ?</p>`);
+    forgot.onclick = () => { const email = d.email; setAuthMode("forgot"); state.authForm.draft.email = email; render(); };
+    fields.appendChild(forgot);
+  } else if (f.mode === "forgot") {
+    fields.appendChild(el(`<div>
+      <label style="${labelStyle}">Email</label>
+      <input type="email" id="fpEmail" value="${esc(d.email)}" style="${inputStyle}" autocomplete="username">
+      <button class="btn block" id="fpBtn" ${f.busy ? "disabled" : ""}>${f.busy ? "Envoi…" : "Recevoir le lien"}</button>
+    </div>`));
+    fields.querySelector("#fpEmail").oninput = (e) => { d.email = e.target.value; };
+    fields.querySelector("#fpBtn").onclick = () => {
+      if (!d.email.trim()) { state.authForm.error = "Merci de renseigner votre email."; render(); return; }
+      submitForgot(d.email.trim());
+    };
+    const back = el(`<p style="font-size:13px;color:var(--blue);cursor:pointer;font-weight:600;text-align:center;margin-top:12px;">← Retour à la connexion</p>`);
+    back.onclick = () => setAuthMode("login");
+    fields.appendChild(back);
+  } else if (f.mode === "reset") {
+    fields.appendChild(el(`<div>
+      <label style="${labelStyle}">Nouveau mot de passe (8 caractères minimum)</label>
+      <input type="password" id="rpPassword" value="${esc(d.password)}" style="${inputStyle}" autocomplete="new-password">
+      <label style="${labelStyle}">Confirmer le mot de passe</label>
+      <input type="password" id="rpConfirm" value="${esc(d.passwordConfirm)}" style="${inputStyle}" autocomplete="new-password">
+      <button class="btn block" id="rpBtn" ${f.busy ? "disabled" : ""}>${f.busy ? "Enregistrement…" : "Enregistrer"}</button>
+    </div>`));
+    fields.querySelector("#rpPassword").oninput = (e) => { d.password = e.target.value; };
+    fields.querySelector("#rpConfirm").oninput = (e) => { d.passwordConfirm = e.target.value; };
+    fields.querySelector("#rpBtn").onclick = () => submitReset(d.password, d.passwordConfirm);
+    const back = el(`<p style="font-size:13px;color:var(--blue);cursor:pointer;font-weight:600;text-align:center;margin-top:12px;">← Retour à la connexion</p>`);
+    back.onclick = () => setAuthMode("login");
+    fields.appendChild(back);
   } else {
     fields.appendChild(el(`<div>
       <label style="${labelStyle}">Nom complet</label>
