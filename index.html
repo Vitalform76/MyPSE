@@ -3390,7 +3390,7 @@ function openLegal() {
       <li><strong>Vous</strong> : toutes vos données.</li>
       <li><strong>Les formateurs et administrateurs de votre organisation</strong> : votre profil, votre progression et vos présences. Ils n'ont pas accès aux autres organisations, et inversement.</li>
       <li><strong>Une conversation de la messagerie</strong> n'est visible que par les deux personnes concernées.</li>
-      <li><strong>Prestataires techniques</strong> : Supabase (base de données et fichiers, hébergés dans l'Union européenne, région de Francfort) et GitHub Pages (affichage du site). Lorsque l'envoi d'e-mails est activé, un prestataire d'envoi (Resend) reçoit l'adresse e-mail du destinataire et le contenu de l'e-mail (pour un nouveau message : le prénom, sans le texte du message) ; un transfert hors de l'Union européenne peut alors avoir lieu, encadré par les garanties prévues par le RGPD.</li>
+      <li><strong>Prestataires techniques</strong> : Supabase (base de données et fichiers, hébergés dans l'Union européenne, région de Francfort) et GitHub Pages (affichage du site). Lorsque l'envoi d'e-mails est activé, un prestataire d'envoi (Resend) reçoit l'adresse e-mail du destinataire et le contenu de l'e-mail (pour un nouveau message : le prénom, sans le texte du message ; ces e-mails se désactivent depuis « Mon profil ») ; un transfert hors de l'Union européenne peut alors avoir lieu, encadré par les garanties prévues par le RGPD.</li>
     </ul>
 
     <h3>5. Combien de temps ?</h3>
@@ -4535,6 +4535,35 @@ function renderHomeInProgressWidget(levels) {
 // dépliables (voir renderHomeThemePicker) directement dans renderHome(), à la demande de l'utilisateur.
 
 /* ============================================================
+   E-MAILS — préférence individuelle (RPC app_email_pref, 31/12/2026)
+   ============================================================ */
+const MAIL_PREF = { token: null, enabled: null, busy: false, error: "" };
+async function callEmailPref(value) {
+  const token = state.auth.token;
+  MAIL_PREF.busy = true; MAIL_PREF.error = "";
+  if (value !== null) render();
+  const r = await rpc("app_email_pref", { p_token: token, p_enabled: value });
+  if (MAIL_PREF.token !== token) return;
+  MAIL_PREF.busy = false;
+  if (r && r.ok) MAIL_PREF.enabled = r.enabled;
+  else MAIL_PREF.error = "Impossible d'enregistrer ou de lire ce réglage.";
+  render();
+}
+function renderEmailPrefCard() {
+  if (MAIL_PREF.token !== state.auth.token) {
+    Object.assign(MAIL_PREF, { token: state.auth.token, enabled: null, busy: false, error: "" });
+    callEmailPref(null);
+  }
+  const card = el(`<div class="card" style="max-width:520px;"></div>`);
+  const row = el(`<label style="display:flex;gap:10px;align-items:center;cursor:pointer;font-size:14px;"><input type="checkbox" ${MAIL_PREF.enabled ? "checked" : ""} ${MAIL_PREF.busy || MAIL_PREF.enabled === null ? "disabled" : ""}><span>Recevoir un e-mail à chaque nouveau message</span></label>`);
+  row.querySelector("input").onchange = (e) => callEmailPref(e.target.checked);
+  card.appendChild(row);
+  card.appendChild(el(`<p class="help" style="margin-top:8px;">Un seul e-mail tant que les messages précédents ne sont pas lus. Le texte du message n'est pas repris.</p>`));
+  if (MAIL_PREF.error) card.appendChild(el(`<p class="error-text" style="color:var(--critical);font-size:13px;">${esc(MAIL_PREF.error)}</p>`));
+  return card;
+}
+
+/* ============================================================
    MON PROFIL — rendu
    ============================================================ */
 function renderMyProfile() {
@@ -4600,6 +4629,10 @@ function renderMyProfile() {
 
   grid.appendChild(card);
   container.appendChild(grid);
+
+  // Préférence e-mail « Nouveau message » (31/12/2026)
+  container.appendChild(el(`<div class="section-title">Notifications par e-mail</div>`));
+  container.appendChild(renderEmailPrefCard());
 
   // Changement de mot de passe (Phase 4 — 15/10/2026)
   const pf = PW_FORM;
